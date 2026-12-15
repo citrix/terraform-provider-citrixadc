@@ -59,7 +59,12 @@ const testAccSslvserver_basic = `
 	}
 `
 
+// basic/import/unset/datasource need -defaultProfile DISABLED: with it ENABLED the
+// profile owns the SSL params and a vserver-level cleartextport is ignored (reads 0).
 func TestAccSslvserver_basic(t *testing.T) {
+	if adcTestbed != "STANDALONE_NON_DEFAULT_SSL_PROFILE" {
+		t.Skipf("ADC testbed is %s. Expected STANDALONE_NON_DEFAULT_SSL_PROFILE.", adcTestbed)
+	}
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -163,6 +168,9 @@ func testAccCheckSslvserverDestroy(s *terraform.State) error {
 }
 
 func TestAccSslvserver_import(t *testing.T) {
+	if adcTestbed != "STANDALONE_NON_DEFAULT_SSL_PROFILE" {
+		t.Skipf("ADC testbed is %s. Expected STANDALONE_NON_DEFAULT_SSL_PROFILE.", adcTestbed)
+	}
 	const resAddr = "citrixadc_sslvserver.tf_sslvserver"
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
@@ -291,6 +299,9 @@ const testAccSslvserver_unset_step2 = `
 `
 
 func TestAccSslvserver_unset(t *testing.T) {
+	if adcTestbed != "STANDALONE_NON_DEFAULT_SSL_PROFILE" {
+		t.Skipf("ADC testbed is %s. Expected STANDALONE_NON_DEFAULT_SSL_PROFILE.", adcTestbed)
+	}
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -382,6 +393,9 @@ func testAccCheckSslvserverADCValue(name, attr, want string) resource.TestCheckF
 }
 
 func TestAccSslvserverDataSource_basic(t *testing.T) {
+	if adcTestbed != "STANDALONE_NON_DEFAULT_SSL_PROFILE" {
+		t.Skipf("ADC testbed is %s. Expected STANDALONE_NON_DEFAULT_SSL_PROFILE.", adcTestbed)
+	}
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -392,6 +406,115 @@ func TestAccSslvserverDataSource_basic(t *testing.T) {
 					resource.TestCheckResourceAttr("data.citrixadc_sslvserver.tf_sslvserver_datasource", "vservername", "tf_vserver"),
 					resource.TestCheckResourceAttrSet("data.citrixadc_sslvserver.tf_sslvserver_datasource", "id"),
 				),
+			},
+		},
+	})
+}
+
+// --- GH #1492: profile-owned SSL params must not get static defaults ---
+
+const testAccSslvserver_gh1492_sslprofile = `
+	resource "citrixadc_lbvserver" "tf1492_vs" {
+		name        = "tf1492_vs"
+		servicetype = "SSL"
+	}
+
+	resource "citrixadc_sslvserver" "tf1492_vs" {
+		vservername = citrixadc_lbvserver.tf1492_vs.name
+		sslprofile  = "ns_default_ssl_profile_frontend"
+	}
+`
+
+const testAccSslvserver_gh1492_bare = `
+	resource "citrixadc_lbvserver" "tf1492_vs_bare" {
+		name        = "tf1492_vs_bare"
+		servicetype = "SSL"
+	}
+
+	resource "citrixadc_sslvserver" "tf1492_vs_bare" {
+		vservername = citrixadc_lbvserver.tf1492_vs_bare.name
+	}
+`
+
+// Upgrading from 2.3.2 with an SSL profile bound must plan no change.
+func TestAccSslvserver_gh1492_sdkv2UpgradeWithSslprofile(t *testing.T) {
+	if adcTestbed != "STANDALONE_DEFAULT_SSL_PROFILE" {
+		t.Skipf("ADC testbed is %s. Expected STANDALONE_DEFAULT_SSL_PROFILE.", adcTestbed)
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		CheckDestroy: testAccCheckSslvserverDestroy,
+		Steps: []resource.TestStep{
+			{
+				ExternalProviders: map[string]resource.ExternalProvider{
+					"citrixadc": {Source: "citrix/citrixadc", VersionConstraint: "2.3.2"},
+				},
+				Config: testAccSslvserver_gh1492_sslprofile,
+				Check:  resource.ComposeTestCheckFunc(testAccCheckSslvserverExist("citrixadc_sslvserver.tf1492_vs", nil)),
+			},
+			{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+				Config:                   testAccSslvserver_gh1492_sslprofile,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckSslvserverExist("citrixadc_sslvserver.tf1492_vs", nil),
+					resource.TestCheckResourceAttr("citrixadc_sslvserver.tf1492_vs", "sslprofile", "ns_default_ssl_profile_frontend"),
+				),
+			},
+		},
+	})
+}
+
+// A fresh create with an SSL profile bound must not put profile-owned params in state.
+func TestAccSslvserver_gh1492_sslprofileNoStaticDefaults(t *testing.T) {
+	if adcTestbed != "STANDALONE_DEFAULT_SSL_PROFILE" {
+		t.Skipf("ADC testbed is %s. Expected STANDALONE_DEFAULT_SSL_PROFILE.", adcTestbed)
+	}
+	const res = "citrixadc_sslvserver.tf1492_vs"
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckSslvserverDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccSslvserver_gh1492_sslprofile,
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckSslvserverExist(res, nil),
+					resource.TestCheckResourceAttr(res, "sslprofile", "ns_default_ssl_profile_frontend"),
+					resource.TestCheckNoResourceAttr(res, "ssl3"),
+					resource.TestCheckNoResourceAttr(res, "tls1"),
+					resource.TestCheckNoResourceAttr(res, "tls11"),
+					resource.TestCheckNoResourceAttr(res, "sesstimeout"),
+					resource.TestCheckNoResourceAttr(res, "tls13sessionticketsperauthcontext"),
+					// Not profile-owned: keeps its static default.
+					resource.TestCheckResourceAttr(res, "cleartextport", "0"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+		},
+	})
+}
+
+// A create with only vservername configured must succeed.
+func TestAccSslvserver_gh1492_bareCreate(t *testing.T) {
+	if adcTestbed != "STANDALONE_NON_DEFAULT_SSL_PROFILE" && adcTestbed != "STANDALONE_DEFAULT_SSL_PROFILE" {
+		t.Skipf("ADC testbed is %s. Expected STANDALONE_NON_DEFAULT_SSL_PROFILE or STANDALONE_DEFAULT_SSL_PROFILE.", adcTestbed)
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckSslvserverDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccSslvserver_gh1492_bare,
+				Check:  resource.ComposeTestCheckFunc(testAccCheckSslvserverExist("citrixadc_sslvserver.tf1492_vs_bare", nil)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
 			},
 		},
 	})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/citrix/adc-nitro-go/resource/config/ssl"
 	"github.com/citrix/adc-nitro-go/service"
 	"github.com/citrix/terraform-provider-citrixadc/citrixadc_framework/utils"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -60,10 +61,15 @@ func (r *SslserviceResource) Create(ctx context.Context, req resource.CreateRequ
 
 	// sslservice is configured on an existing SSL service (settings-style resource):
 	// mirror SDK v2 which uses UpdateUnnamedResource for the initial push.
-	err := r.client.UpdateUnnamedResource(service.Sslservice.Type(), &sslservice)
-	if err != nil {
-		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to create sslservice, got error: %s", err))
-		return
+	// Skip an empty set (e.g. only servicename): NITRO rejects it with errorcode 1094.
+	if sslservice == (ssl.Sslservice{Servicename: data.Servicename.ValueString()}) {
+		tflog.Debug(ctx, "No sslservice attributes configured, skipping update call on create")
+	} else {
+		err := r.client.UpdateUnnamedResource(service.Sslservice.Type(), &sslservice)
+		if err != nil {
+			resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to create sslservice, got error: %s", err))
+			return
+		}
 	}
 
 	// GH #1166: when nodefaultcipherbindings is set, unbind the appliance's built-in

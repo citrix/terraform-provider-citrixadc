@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/citrix/adc-nitro-go/resource/config/ssl"
 	"github.com/citrix/adc-nitro-go/service"
 	"github.com/citrix/terraform-provider-citrixadc/citrixadc_framework/utils"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -61,10 +62,14 @@ func (r *SslservicegroupResource) Create(ctx context.Context, req resource.Creat
 	sslservicegroupName := data.Servicegroupname.ValueString()
 	sslservicegroup := sslservicegroupGetThePayloadFromthePlan(ctx, &data)
 
-	_, err := r.client.UpdateResource(service.Sslservicegroup.Type(), sslservicegroupName, &sslservicegroup)
-	if err != nil {
-		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to create sslservicegroup, got error: %s", err))
-		return
+	if sslservicegroupPayloadIsEmpty(sslservicegroup, sslservicegroupName) {
+		tflog.Debug(ctx, "No sslservicegroup attributes configured, skipping update call on create")
+	} else {
+		_, err := r.client.UpdateResource(service.Sslservicegroup.Type(), sslservicegroupName, &sslservicegroup)
+		if err != nil {
+			resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to create sslservicegroup, got error: %s", err))
+			return
+		}
 	}
 
 	// GH #1166: unbind the appliance's built-in default cipher / ECC curve bindings
@@ -251,12 +256,16 @@ func (r *SslservicegroupResource) Update(ctx context.Context, req resource.Updat
 	if hasChange {
 		sslservicegroupName := data.Servicegroupname.ValueString()
 		sslservicegroup := sslservicegroupGetThePayloadFromthePlan(ctx, &data)
-		_, err := r.client.UpdateResource(service.Sslservicegroup.Type(), sslservicegroupName, &sslservicegroup)
-		if err != nil {
-			resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to update sslservicegroup, got error: %s", err))
-			return
+		if sslservicegroupPayloadIsEmpty(sslservicegroup, sslservicegroupName) {
+			tflog.Debug(ctx, "No sslservicegroup attributes to set, skipping update call")
+		} else {
+			_, err := r.client.UpdateResource(service.Sslservicegroup.Type(), sslservicegroupName, &sslservicegroup)
+			if err != nil {
+				resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to update sslservicegroup, got error: %s", err))
+				return
+			}
+			tflog.Trace(ctx, "Updated sslservicegroup resource")
 		}
-		tflog.Trace(ctx, "Updated sslservicegroup resource")
 	} else {
 		tflog.Debug(ctx, "No changes detected for sslservicegroup resource, skipping update")
 	}
@@ -299,6 +308,12 @@ func (r *SslservicegroupResource) Delete(ctx context.Context, req resource.Delet
 	// with the underlying service group). Removing it from state only, matching
 	// SDK v2 behavior.
 	tflog.Trace(ctx, "Deleted sslservicegroup resource from state")
+}
+
+// sslservicegroupPayloadIsEmpty reports whether the payload sets nothing beyond the
+// name; NITRO rejects such a set with errorcode 1094 "Too few arguments".
+func sslservicegroupPayloadIsEmpty(payload ssl.Sslservicegroup, servicegroupname string) bool {
+	return payload == ssl.Sslservicegroup{Servicegroupname: servicegroupname}
 }
 
 // Helper function to read sslservicegroup data from API. Returns false when the

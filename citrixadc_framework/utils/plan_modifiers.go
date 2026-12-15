@@ -17,8 +17,9 @@ import (
 //
 // When the attribute is absent from config:
 //   - Create (no prior state): leave it computed from the appliance GET.
-//   - Steady state, prior value is null OR equals the NITRO default: keep prior state
-//     (suppress the spurious "-> (known after apply)" diff, like UseStateForUnknown).
+//   - Steady state, prior value is null, "" (how SDKv2-era state records an unset
+//     attribute, GH #1492) OR equals the NITRO default: keep prior state (suppress
+//     the spurious "-> (known after apply)" diff, like UseStateForUnknown).
 //   - Steady state, prior value is a previously-set non-default value: mark the plan
 //     unknown so Update detects the removal and issues ?action=unset. The value
 //     resolves from the post-unset GET, so the plan stays consistent.
@@ -45,7 +46,7 @@ func (m UnsetOnRemoveOrKeepDefaultString) PlanModifyString(_ context.Context, re
 	if req.State.Raw.IsNull() {
 		return // create -> let it be computed from the appliance
 	}
-	if req.StateValue.IsNull() || req.StateValue.ValueString() == m.DefaultValue {
+	if req.StateValue.IsNull() || req.StateValue.ValueString() == "" || req.StateValue.ValueString() == m.DefaultValue {
 		resp.PlanValue = req.StateValue // never user-set / already default -> no spurious diff
 		return
 	}
