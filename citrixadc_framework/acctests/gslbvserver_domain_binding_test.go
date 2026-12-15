@@ -21,6 +21,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/citrix/adc-nitro-go/resource/config/gslb"
 	"github.com/citrix/adc-nitro-go/service"
 	"github.com/citrix/terraform-provider-citrixadc/citrixadc_framework/utils"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -381,6 +382,77 @@ func TestAccGslbvserver_domain_binding_selfHealing(t *testing.T) {
 				},
 				Config: testAccGslbvserver_domain_binding_basic,
 				Check:  resource.ComposeTestCheckFunc(testAccCheckGslbvserver_domain_bindingExist(resAddr, nil)),
+			},
+		},
+	})
+}
+
+// --- GH #1493: SDK v2 upgrade and in-place edits ---
+
+const testAccGslbvserver_domain_binding_gh1493 = `
+resource "citrixadc_gslbvserver_domain_binding" "tf_gh1493" {
+	name       = "tf_gh1493_gslb"
+	domainname = "gh1493.example.com"
+	ttl        = %d
+}
+`
+
+// testAccGslbvserverDomainBindingGh1493Parent creates the parent GSLB vserver out of band,
+// so the config holds only the binding (as in the issue), and deletes it afterwards.
+func testAccGslbvserverDomainBindingGh1493Parent(t *testing.T) {
+	client, err := testAccGetFrameworkClient()
+	if err != nil {
+		t.Fatalf("Failed to get test client: %v", err)
+	}
+	vs := gslb.Gslbvserver{Name: "tf_gh1493_gslb", Servicetype: "HTTP", Dnsrecordtype: "A"}
+	if _, err := client.AddResource(service.Gslbvserver.Type(), vs.Name, &vs); err != nil {
+		t.Fatalf("Failed to create parent gslbvserver: %v", err)
+	}
+	t.Cleanup(func() { _ = client.DeleteResource(service.Gslbvserver.Type(), vs.Name) })
+}
+
+// Upgrading from 2.3.2 with backupipflag omitted must plan no change.
+func TestAccGslbvserver_domain_binding_gh1493_sdkv2UpgradeOmittedBackupipflag(t *testing.T) {
+	cfg := fmt.Sprintf(testAccGslbvserver_domain_binding_gh1493, 5)
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t); testAccGslbvserverDomainBindingGh1493Parent(t) },
+		CheckDestroy: testAccCheckGslbvserver_domain_bindingDestroy,
+		Steps: []resource.TestStep{
+			{
+				ExternalProviders: map[string]resource.ExternalProvider{
+					"citrixadc": {Source: "citrix/citrixadc", VersionConstraint: "2.3.2"},
+				},
+				Config: cfg,
+			},
+			{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+				Config:                   cfg,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+		},
+	})
+}
+
+// A ttl change must replace the binding (a bound domain cannot be re-bound).
+func TestAccGslbvserver_domain_binding_gh1493_ttlChangeReplaces(t *testing.T) {
+	const res = "citrixadc_gslbvserver_domain_binding.tf_gh1493"
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t); testAccGslbvserverDomainBindingGh1493Parent(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGslbvserver_domain_bindingDestroy,
+		Steps: []resource.TestStep{
+			{Config: fmt.Sprintf(testAccGslbvserver_domain_binding_gh1493, 5)},
+			{
+				Config: fmt.Sprintf(testAccGslbvserver_domain_binding_gh1493, 10),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(res, plancheck.ResourceActionReplace)},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckGslbvserver_domain_bindingExist(res, nil),
+					resource.TestCheckResourceAttr(res, "ttl", "10"),
+				),
 			},
 		},
 	})

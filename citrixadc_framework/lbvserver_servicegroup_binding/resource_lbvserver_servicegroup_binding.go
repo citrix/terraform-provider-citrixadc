@@ -134,36 +134,8 @@ func (r *LbvserverServicegroupBindingResource) Update(ctx context.Context, req r
 
 	tflog.Debug(ctx, "Updating lbvserver_servicegroup_binding resource")
 
-	// Check if there are any changes in updateable attributes
-	hasChange := false
-	if !data.Order.Equal(state.Order) {
-		tflog.Debug(ctx, fmt.Sprintf("order has changed for lbvserver_servicegroup_binding"))
-		hasChange = true
-	}
-	if !data.Servicename.Equal(state.Servicename) {
-		tflog.Debug(ctx, fmt.Sprintf("servicename has changed for lbvserver_servicegroup_binding"))
-		hasChange = true
-	}
-	if !data.Weight.Equal(state.Weight) {
-		tflog.Debug(ctx, fmt.Sprintf("weight has changed for lbvserver_servicegroup_binding"))
-		hasChange = true
-	}
-
-	if hasChange {
-		// Create API request body from the model
-		lbvserver_servicegroup_binding := lbvserver_servicegroup_bindingGetThePayloadFromthePlan(ctx, &data)
-		// Make API call
-		// Binding resource - use UpdateUnnamedResource
-		err := r.client.UpdateUnnamedResource(service.Lbvserver_servicegroup_binding.Type(), &lbvserver_servicegroup_binding)
-		if err != nil {
-			resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to update lbvserver_servicegroup_binding, got error: %s", err))
-			return
-		}
-
-		tflog.Trace(ctx, "Updated lbvserver_servicegroup_binding resource")
-	} else {
-		tflog.Debug(ctx, "No changes detected for lbvserver_servicegroup_binding resource, skipping update")
-	}
+	// Nothing to send: an existing binding cannot be re-bound (errorcode 273), so every
+	// attribute forces replacement.
 
 	// Read the updated state back
 	r.readLbvserverServicegroupBindingFromApi(ctx, &data, &resp.Diagnostics)

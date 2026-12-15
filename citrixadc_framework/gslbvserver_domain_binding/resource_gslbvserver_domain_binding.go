@@ -134,38 +134,8 @@ func (r *GslbvserverDomainBindingResource) Update(ctx context.Context, req resou
 
 	tflog.Debug(ctx, "Updating gslbvserver_domain_binding resource")
 
-	// Check if there are any changes in the in-place-updateable attributes.
-	// backupip / cookiedomain / backupipflag / cookiedomainflag / domainname / order are
-	// all RequiresReplace, so they never reach Update.
-	hasChange := false
-	if !data.Cookietimeout.Equal(state.Cookietimeout) {
-		tflog.Debug(ctx, fmt.Sprintf("cookietimeout has changed for gslbvserver_domain_binding"))
-		hasChange = true
-	}
-	if !data.Sitedomainttl.Equal(state.Sitedomainttl) {
-		tflog.Debug(ctx, fmt.Sprintf("sitedomainttl has changed for gslbvserver_domain_binding"))
-		hasChange = true
-	}
-	if !data.Ttl.Equal(state.Ttl) {
-		tflog.Debug(ctx, fmt.Sprintf("ttl has changed for gslbvserver_domain_binding"))
-		hasChange = true
-	}
-
-	if hasChange {
-		// Create API request body from the model
-		gslbvserver_domain_binding := gslbvserver_domain_bindingGetThePayloadFromthePlan(ctx, &data)
-		// Make API call
-		// Binding resource - use UpdateUnnamedResource
-		err := r.client.UpdateUnnamedResource(service.Gslbvserver_domain_binding.Type(), &gslbvserver_domain_binding)
-		if err != nil {
-			resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to update gslbvserver_domain_binding, got error: %s", err))
-			return
-		}
-
-		tflog.Trace(ctx, "Updated gslbvserver_domain_binding resource")
-	} else {
-		tflog.Debug(ctx, "No changes detected for gslbvserver_domain_binding resource, skipping update")
-	}
+	// Nothing to send: a bound domain cannot be re-bound (errorcode 1842), so every
+	// NITRO attribute forces replacement and only the state-only flags reach Update.
 
 	// Read the updated state back
 	r.readGslbvserverDomainBindingFromApi(ctx, &data, &resp.Diagnostics)
