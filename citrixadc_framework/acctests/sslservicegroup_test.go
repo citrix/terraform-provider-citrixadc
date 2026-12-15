@@ -353,6 +353,112 @@ func TestAccSslservicegroupDataSource_basic(t *testing.T) {
 	})
 }
 
+// --- GH #1492: profile-owned SSL params must not get static defaults ---
+
+const testAccSslservicegroup_gh1492_sslprofile = `
+	resource "citrixadc_servicegroup" "tf1492_sg" {
+		servicegroupname = "tf1492_sg"
+		servicetype      = "SSL"
+	}
+
+	resource "citrixadc_sslservicegroup" "tf1492_sg" {
+		servicegroupname = citrixadc_servicegroup.tf1492_sg.servicegroupname
+		sslprofile       = "ns_default_ssl_profile_backend"
+	}
+`
+
+const testAccSslservicegroup_gh1492_bare = `
+	resource "citrixadc_servicegroup" "tf1492_bare" {
+		servicegroupname = "tf1492_bare"
+		servicetype      = "SSL"
+	}
+
+	resource "citrixadc_sslservicegroup" "tf1492_bare" {
+		servicegroupname = citrixadc_servicegroup.tf1492_bare.servicegroupname
+	}
+`
+
+// Upgrading from 2.3.2 with an SSL profile bound must plan no change.
+func TestAccSslservicegroup_gh1492_sdkv2UpgradeWithSslprofile(t *testing.T) {
+	if adcTestbed != "STANDALONE_DEFAULT_SSL_PROFILE" {
+		t.Skipf("ADC testbed is %s. Expected STANDALONE_DEFAULT_SSL_PROFILE.", adcTestbed)
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		CheckDestroy: testAccCheckSslservicegroupDestroy,
+		Steps: []resource.TestStep{
+			{
+				ExternalProviders: map[string]resource.ExternalProvider{
+					"citrixadc": {Source: "citrix/citrixadc", VersionConstraint: "2.3.2"},
+				},
+				Config: testAccSslservicegroup_gh1492_sslprofile,
+				Check:  resource.ComposeTestCheckFunc(testAccCheckSslservicegroupExist("citrixadc_sslservicegroup.tf1492_sg", nil)),
+			},
+			{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+				Config:                   testAccSslservicegroup_gh1492_sslprofile,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckSslservicegroupExist("citrixadc_sslservicegroup.tf1492_sg", nil),
+					resource.TestCheckResourceAttr("citrixadc_sslservicegroup.tf1492_sg", "sslprofile", "ns_default_ssl_profile_backend"),
+				),
+			},
+		},
+	})
+}
+
+// A fresh create with an SSL profile bound must not put profile-owned params in state.
+func TestAccSslservicegroup_gh1492_sslprofileNoStaticDefaults(t *testing.T) {
+	if adcTestbed != "STANDALONE_DEFAULT_SSL_PROFILE" {
+		t.Skipf("ADC testbed is %s. Expected STANDALONE_DEFAULT_SSL_PROFILE.", adcTestbed)
+	}
+	const res = "citrixadc_sslservicegroup.tf1492_sg"
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckSslservicegroupDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccSslservicegroup_gh1492_sslprofile,
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckSslservicegroupExist(res, nil),
+					resource.TestCheckResourceAttr(res, "sslprofile", "ns_default_ssl_profile_backend"),
+					resource.TestCheckNoResourceAttr(res, "ssl3"),
+					resource.TestCheckNoResourceAttr(res, "tls1"),
+					resource.TestCheckNoResourceAttr(res, "tls11"),
+					resource.TestCheckNoResourceAttr(res, "sesstimeout"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+		},
+	})
+}
+
+// A create with nothing to set (an empty set fails with errorcode 1094) must succeed.
+func TestAccSslservicegroup_gh1492_bareCreate(t *testing.T) {
+	if adcTestbed != "STANDALONE_NON_DEFAULT_SSL_PROFILE" && adcTestbed != "STANDALONE_DEFAULT_SSL_PROFILE" {
+		t.Skipf("ADC testbed is %s. Expected STANDALONE_NON_DEFAULT_SSL_PROFILE or STANDALONE_DEFAULT_SSL_PROFILE.", adcTestbed)
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckSslservicegroupDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccSslservicegroup_gh1492_bare,
+				Check:  resource.ComposeTestCheckFunc(testAccCheckSslservicegroupExist("citrixadc_sslservicegroup.tf1492_bare", nil)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+		},
+	})
+}
+
 // --- GH #1166: nodefaultcipherbindings / nodefaultecccurvebindings on sslservicegroup ---
 
 const testAccSslservicegroup_nodefaultcipher = `

@@ -45,6 +45,8 @@ resource "citrixadc_lbvserver" "tf_lbvserver" {
 
 ## Argument Reference
 
+~> **NOTE:** When an SSL profile is bound (via `sslprofile`, or automatically with `set ssl parameter -defaultProfile ENABLED`), it owns `cipherredirect`, `clientauth`, `ersa`, `hsts`, `ocspstapling`, `redirectportrewrite`, `sendclosenotify`, `sessreuse`, `sesstimeout`, `snienable`, `ssl3`, `sslredirect`, `strictsigdigestcheck`, `tls1`, `tls11`, `tls12`, `tls13` and `tls13sessionticketsperauthcontext`; NetScaler does not report them for the virtual server, so they stay null in state here. Configure them on `citrixadc_sslprofile`. Without a profile, unconfigured parameters reflect the appliance's values, and removing one resets it to the NetScaler default. With `-defaultProfile ENABLED`, NetScaler also ignores a `cleartextport` set here (the apply fails with "inconsistent result"); set it on the profile instead.
+
 * `vservername` - (Required) Name of the SSL virtual server for which to set advanced configuration.
 * `cleartextport` - (Optional) Port on which clear-text data is sent by the appliance to the server. Do not specify this parameter for SSL offloading with end-to-end encryption.
 * `dh` - (Optional) State of Diffie-Hellman (DH) key exchange. Possible values: [ ENABLED, DISABLED ]
