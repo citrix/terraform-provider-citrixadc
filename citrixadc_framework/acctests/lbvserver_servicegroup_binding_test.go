@@ -21,6 +21,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/citrix/adc-nitro-go/resource/config/basic"
+	"github.com/citrix/adc-nitro-go/resource/config/lb"
 	"github.com/citrix/adc-nitro-go/service"
 	"github.com/citrix/terraform-provider-citrixadc/citrixadc_framework/utils"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -379,6 +381,89 @@ func TestAccLbvserver_servicegroup_binding_selfHealing(t *testing.T) {
 				},
 				Config: testAccLbvserver_servicegroup_binding_basic,
 				Check:  resource.ComposeTestCheckFunc(testAccCheckLbvserver_servicegroup_bindingExist(resAddr, nil, map[string]interface{}{})),
+			},
+		},
+	})
+}
+
+// --- GH #1493: legacy order upgrade and in-place edits ---
+
+const testAccLbvserver_servicegroup_binding_gh1493 = `
+resource "citrixadc_lbvserver_servicegroup_binding" "tf_gh1493" {
+  name             = "tf_gh1493_lb"
+  servicegroupname = "tf_gh1493_sg"
+  %s
+}
+`
+
+// testAccLbvserverServicegroupBindingGh1493Parents creates the parent lbvserver and
+// servicegroup out of band, so the config holds only the binding (as in the issue), and
+// deletes them afterwards.
+func testAccLbvserverServicegroupBindingGh1493Parents(t *testing.T) {
+	client, err := testAccGetFrameworkClient()
+	if err != nil {
+		t.Fatalf("Failed to get test client: %v", err)
+	}
+	vs := lb.Lbvserver{Name: "tf_gh1493_lb", Servicetype: "HTTP"}
+	if _, err := client.AddResource(service.Lbvserver.Type(), vs.Name, &vs); err != nil {
+		t.Fatalf("Failed to create parent lbvserver: %v", err)
+	}
+	t.Cleanup(func() { _ = client.DeleteResource(service.Lbvserver.Type(), vs.Name) })
+	sg := basic.Servicegroup{Servicegroupname: "tf_gh1493_sg", Servicetype: "HTTP"}
+	if _, err := client.AddResource(service.Servicegroup.Type(), sg.Servicegroupname, &sg); err != nil {
+		t.Fatalf("Failed to create parent servicegroup: %v", err)
+	}
+	t.Cleanup(func() { _ = client.DeleteResource(service.Servicegroup.Type(), sg.Servicegroupname) })
+}
+
+// State from 1.45.0 (order = 0 while unset), carried through 2.3.2, must plan no change.
+func TestAccLbvserver_servicegroup_binding_gh1493_legacyOrderUpgrade(t *testing.T) {
+	const res = "citrixadc_lbvserver_servicegroup_binding.tf_gh1493"
+	cfg := fmt.Sprintf(testAccLbvserver_servicegroup_binding_gh1493, "")
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t); testAccLbvserverServicegroupBindingGh1493Parents(t) },
+		CheckDestroy: testAccCheckLbvserver_servicegroup_bindingDestroy,
+		Steps: []resource.TestStep{
+			{
+				ExternalProviders: map[string]resource.ExternalProvider{
+					"citrixadc": {Source: "citrix/citrixadc", VersionConstraint: "1.45.0"},
+				},
+				Config: cfg,
+				Check:  resource.TestCheckResourceAttr(res, "order", "0"),
+			},
+			{
+				ExternalProviders: map[string]resource.ExternalProvider{
+					"citrixadc": {Source: "citrix/citrixadc", VersionConstraint: "2.3.2"},
+				},
+				Config: cfg,
+				Check:  resource.TestCheckResourceAttr(res, "order", "0"),
+			},
+			{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+				Config:                   cfg,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+		},
+	})
+}
+
+// An order change must replace the binding (an existing binding cannot be re-bound).
+func TestAccLbvserver_servicegroup_binding_gh1493_orderChangeReplaces(t *testing.T) {
+	const res = "citrixadc_lbvserver_servicegroup_binding.tf_gh1493"
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t); testAccLbvserverServicegroupBindingGh1493Parents(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckLbvserver_servicegroup_bindingDestroy,
+		Steps: []resource.TestStep{
+			{Config: fmt.Sprintf(testAccLbvserver_servicegroup_binding_gh1493, "")},
+			{
+				Config: fmt.Sprintf(testAccLbvserver_servicegroup_binding_gh1493, "order = 2"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(res, plancheck.ResourceActionReplace)},
+				},
+				Check: testAccCheckLbvserver_servicegroup_bindingExist(res, nil, map[string]interface{}{"order": 2}),
 			},
 		},
 	})

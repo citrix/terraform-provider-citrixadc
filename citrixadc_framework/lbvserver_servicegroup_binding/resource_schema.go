@@ -9,6 +9,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -42,11 +43,17 @@ func (r *LbvserverServicegroupBindingResource) Schema(ctx context.Context, req r
 				},
 				Description: "Name for the virtual server. Must begin with an ASCII alphanumeric or underscore (_) character, and must contain only ASCII alphanumeric, underscore, hash (#), period (.), space, colon (:), at sign (@), equal sign (=), and hyphen (-) characters. Can be changed after the virtual server is created.\n\nCLI Users: If the name includes one or more spaces, enclose the name in double or single quotation marks (for example, \"my vserver\" or 'my vserver').",
 			},
+			// order / servicename / weight: an existing binding cannot be re-bound
+			// (errorcode 273), so a configured change replaces it (GH #1493).
 			"order": schema.Int64Attribute{
-				// SDK v2: Optional (no server default echoed unless set). Dropping Computed
-				// avoids an unresolved "unknown value" when the binding is created without
-				// order and the GET response omits it.
-				Optional:    true,
+				// Computed + UseStateForUnknown keeps the 0 that SDK v1 stored when unset;
+				// the setter resolves a create-time unknown to null (GET omits unset order).
+				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+					int64planmodifier.RequiresReplaceIfConfigured(),
+				},
 				Description: "Order number to be assigned to the service when it is bound to the lb vserver.",
 			},
 			"servicegroupname": schema.StringAttribute{
@@ -58,14 +65,21 @@ func (r *LbvserverServicegroupBindingResource) Schema(ctx context.Context, req r
 				Description: "The service group name bound to the selected load balancing virtual server.",
 			},
 			"servicename": schema.StringAttribute{
-				Optional:    true,
-				Computed:    true,
+				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+					stringplanmodifier.RequiresReplaceIfConfigured(),
+				},
 				Description: "Service to bind to the virtual server.",
 			},
 			"weight": schema.Int64Attribute{
 				// weight is never echoed by the binding GET response; keep it Optional-only
 				// (no Computed) so an unset value resolves to null instead of an unknown.
-				Optional:    true,
+				Optional: true,
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.RequiresReplace(),
+				},
 				Description: "Integer specifying the weight of the service. A larger number specifies a greater weight. Defines the capacity of the service relative to the other services in the load balancing configuration. Determines the priority given to the service in load balancing decisions.",
 			},
 		},

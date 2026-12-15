@@ -34,6 +34,8 @@ resource "citrixadc_gslbvserver" "tf_gslbvserver" {
 
 ## Argument Reference
 
+~> **NOTE:** NetScaler cannot update a domain binding in place, so changing any argument except `backupipflag` / `cookiedomainflag` replaces the binding (unbind, then bind). Removing `ttl`, `cookietimeout` or `sitedomainttl` from the configuration keeps the current value.
+
 * `name` - (Required) Name of the virtual server on which to perform the binding operation.
 * `domainname` - (Required) Domain name for which to change the time to live (TTL) and/or backup service IP address.
 * `backupip` - (Optional) The IP address of the backup service for the specified domain name. Used when all the services bound to the domain are down, or when the backup chain of virtual servers is down.

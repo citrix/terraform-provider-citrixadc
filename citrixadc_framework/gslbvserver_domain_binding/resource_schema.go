@@ -9,6 +9,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -60,15 +61,14 @@ func (r *GslbvserverDomainBindingResource) Schema(ctx context.Context, req resou
 				Description: "The IP address of the backup service for the specified domain name. Used when all the services bound to the domain are down, or when the backup chain of virtual servers is down.",
 			},
 			"backupipflag": schema.BoolAttribute{
-				// Variant (b) of the Class-B upgrade fix. Verified empirically against the ADC:
-				// the NITRO bind payload REJECTS backupipflag with errorcode 278 and GET NEVER
-				// echoes it back. It therefore cannot be Computed (a Computed value would stay
-				// unknown after apply -> "inconsistent result after apply ... still unknown").
-				// Row-4 (variant a) is impossible here, so we keep it Optional-only and DROP
-				// RequiresReplace: that prevents an SDK v2 upgrade (stored bool vs a null config)
-				// from force-replacing the binding. It is deliberately NOT read in the resource
-				// setter (GET has nothing to echo), so planned==final on every apply.
-				Optional:    true,
+				// Never sent (bind rejects it, errorcode 278) nor echoed by GET. Computed +
+				// UseStateForUnknown keeps the false that SDK v2 stored when it was unset
+				// (GH #1493); the setter resolves a create-time unknown to null.
+				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 				Description: "The IP address of the backup service for the specified domain name. Used when all the services bound to the domain are down, or when the backup chain of virtual servers is down.",
 			},
 			"cookiedomain": schema.StringAttribute{
@@ -85,17 +85,23 @@ func (r *GslbvserverDomainBindingResource) Schema(ctx context.Context, req resou
 				Description: "The cookie domain for the GSLB site. Used when inserting the GSLB site cookie in the HTTP response.",
 			},
 			"cookiedomainflag": schema.BoolAttribute{
-				// Variant (b), same rationale as backupipflag: the NITRO bind payload rejects it
-				// (errorcode 278) and GET never echoes it, so it cannot be Computed. Kept
-				// Optional-only with RequiresReplace dropped. Unlike backupipflag (which the
-				// acctest configures to false), this one is left unset in config, so the resource
-				// setter explicitly NULLs it to keep the SDK v2 upgrade plan a no-op (see setter).
-				Optional:    true,
+				// Same as backupipflag.
+				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 				Description: "The cookie domain for the GSLB site. Used when inserting the GSLB site cookie in the HTTP response.",
 			},
+			// cookietimeout / sitedomainttl / ttl: a bound domain cannot be re-bound
+			// (errorcode 1842), so a configured change replaces the binding (GH #1493).
 			"cookietimeout": schema.Int64Attribute{
-				Optional:    true,
-				Computed:    true,
+				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+					int64planmodifier.RequiresReplaceIfConfigured(),
+				},
 				Description: "Timeout, in minutes, for the GSLB site cookie.",
 			},
 			"domainname": schema.StringAttribute{
@@ -122,13 +128,21 @@ func (r *GslbvserverDomainBindingResource) Schema(ctx context.Context, req resou
 				Description: "Order number to be assigned to the service when it is bound to the lb vserver.",
 			},
 			"sitedomainttl": schema.Int64Attribute{
-				Optional:    true,
-				Computed:    true,
+				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+					int64planmodifier.RequiresReplaceIfConfigured(),
+				},
 				Description: "TTL, in seconds, for all internally created site domains (created when a site prefix is configured on a GSLB service) that are associated with this virtual server.",
 			},
 			"ttl": schema.Int64Attribute{
-				Optional:    true,
-				Computed:    true,
+				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+					int64planmodifier.RequiresReplaceIfConfigured(),
+				},
 				Description: "Time to live (TTL) for the domain.",
 			},
 		},
@@ -172,9 +186,9 @@ func gslbvserver_domain_bindingGetThePayloadFromthePlan(ctx context.Context, dat
 
 // gslbvserver_domain_bindingSetAttrFromGet is used by the resource Read/Create/Update.
 // backupip/cookiedomain are resolved from the GET response (defaulting to "" when absent);
-// backupipflag is preserved from the plan/state (config-supplied); cookiedomainflag is nulled;
-// order is left as-is (server-non-echoed). It re-derives the canonical new-format ID so a legacy
-// SDK v2 id is upgraded on Read. (Pattern 6 / Pattern 7 / Pattern 13)
+// backupipflag/cookiedomainflag/order are not echoed and keep their planned/prior value.
+// It re-derives the canonical new-format ID so a legacy SDK v2 id is upgraded on Read.
+// (Pattern 6 / Pattern 7 / Pattern 13)
 func gslbvserver_domain_bindingSetAttrFromGet(ctx context.Context, data *GslbvserverDomainBindingResourceModel, getResponseData map[string]interface{}) *GslbvserverDomainBindingResourceModel {
 	tflog.Debug(ctx, "In gslbvserver_domain_bindingSetAttrFromGet Function")
 
@@ -195,20 +209,13 @@ func gslbvserver_domain_bindingSetAttrFromGet(ctx context.Context, data *Gslbvse
 	} else {
 		data.CookieDomain = types.StringValue("")
 	}
-	// backupipflag / cookiedomainflag: the NITRO bind payload rejects them (errorcode 278) and
-	// GET never echoes them, so there is nothing to read. Variant (b) of the Class-B upgrade fix
-	// (Optional-only, RequiresReplace dropped) is asymmetric between the two flags because the
-	// acctest config supplies backupipflag=false but leaves cookiedomainflag unset:
-	//   - backupipflag is left UNTOUCHED. Its planned value comes from config (false); nulling it
-	//     would make planned(false) != final(null) ("inconsistent result after apply"). On the
-	//     SDK v2 upgrade the stored false already equals the configured false, so no diff.
-	//   - cookiedomainflag is explicitly NULLED. Config leaves it null, so on the SDK v2 upgrade
-	//     the value stored by 2.2.0 (false) would otherwise diff false->null. Because the domain
-	//     binding cannot be updated in place (a re-bind of an already-bound domain fails with
-	//     errorcode 1842), that phantom diff must be eliminated: nulling it here makes the
-	//     refreshed state (null) match the config (null) so the upgrade plan is a clean no-op,
-	//     and on create planned(null)==final(null).
-	data.CookieDomainflag = types.BoolNull()
+	// backupipflag / cookiedomainflag are never echoed by GET: keep the planned/prior value.
+	if data.Backupipflag.IsUnknown() {
+		data.Backupipflag = types.BoolNull()
+	}
+	if data.CookieDomainflag.IsUnknown() {
+		data.CookieDomainflag = types.BoolNull()
+	}
 	if val, ok := getResponseData["cookietimeout"]; ok && val != nil {
 		if intVal, err := utils.ConvertToInt64(val); err == nil {
 			data.Cookietimeout = types.Int64Value(intVal)
