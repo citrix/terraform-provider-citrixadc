@@ -1,3 +1,30 @@
+## 3.0.4 (December 16, 2026)
+
+BUG FIXES
+
+* **provider**: Fixed binding resources blocking apply and destroy after their parent virtual server is deleted outside Terraform; the binding is now recreated on the next apply. [#1082]
+* **citrixadc_gslbvserver_domain_binding** and **citrixadc_lbvserver_servicegroup_binding**: Fixed a failing in-place update on the first apply after upgrading from 2.x. Changing a binding argument now replaces the binding. [#1493]
+* **citrixadc_sslservice**, **citrixadc_sslservicegroup** and **citrixadc_sslvserver**: Fixed unexpected SSL parameter changes and apply failures after upgrading from 2.x when an SSL profile is in use. [#1492]
+* **citrixadc_sslvserver_sslcertkey_binding**: Fixed "inconsistent result after apply" when `ocspcheck` or `crlcheck` is not set. [#1487]
+* **citrixadc_systemfile**: Fixed `filelocation` being stored incorrectly for files in an admin partition, causing a spurious replace. [#1141]
+
+ENHANCEMENTS
+
+* **citrixadc_sslservice** and **citrixadc_sslservicegroup**: Added `nodefaultcipherbindings` and `nodefaultecccurvebindings` to remove the default cipher and ECC curve bindings. [#1166]
+
+UPDATES
+
+* **provider**: Removed unused Go module dependencies.
+* **release workflow**: Updated the GoReleaser action to v7.2.3 and the GPG import action to v7.0.0.
+
+[#1082]: https://github.com/citrix/terraform-provider-citrixadc/issues/1082
+[#1141]: https://github.com/citrix/terraform-provider-citrixadc/issues/1141
+[#1166]: https://github.com/citrix/terraform-provider-citrixadc/issues/1166
+[#1487]: https://github.com/citrix/terraform-provider-citrixadc/issues/1487
+[#1492]: https://github.com/citrix/terraform-provider-citrixadc/issues/1492
+[#1493]: https://github.com/citrix/terraform-provider-citrixadc/issues/1493
+
+
 ## 3.0.3 (October 19, 2026)
 
 BUG FIXES
